@@ -23,13 +23,13 @@ services:
       PORT: 8080
       ACOUSTIC_DB_PATH: /data/acousticdna.sqlite3
       ACOUSTIC_TEMP_DIR: /tmp
-      # YouTube blocks yt-dlp's default client from datacenter IPs (EC2, CI,
-      # cloud) with "not available on this app". android_vr authenticates AND
-      # serves downloadable audio without cookies. Override if YouTube shifts:
+      # Try yt-dlp's default clients first (they serve audio-only streams), then
+      # android_vr, which YouTube still allows from datacenter IPs (EC2, CI,
+      # cloud) where the default clients get "not available on this app".
+      # android_vr alone exposes only muxed format 18, which now 403s on
+      # residential hosts without a PO token. Override if YouTube shifts:
       #   YTDLP_EXTRA_ARGS='--extractor-args youtube:player_client=<client>' docker compose up
-      # Set YTDLP_EXTRA_ARGS= (empty) to use yt-dlp's default client, e.g. on
-      # non-datacenter hosts where android_vr formats now need a PO token (403).
-      YTDLP_EXTRA_ARGS: ${YTDLP_EXTRA_ARGS---extractor-args youtube:player_client=android_vr}
+      YTDLP_EXTRA_ARGS: ${YTDLP_EXTRA_ARGS---extractor-args youtube:player_client=default,android_vr}
     volumes:
       # Named volume: the SQLite fingerprint DB persists across restarts.
       - acousticdna-data:/data

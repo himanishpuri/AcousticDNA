@@ -165,25 +165,39 @@ func DownloadYouTubeAudio(ctx context.Context, youtubeURL string, outputDir stri
 	// Set artist using fallback chain (pickArtist returns the existing value if set)
 	ytMeta.Artist = pickArtist(ytMeta)
 
-	// Step 2: Download best audio stream (will be converted to proper WAV by service)
+	// Step 2: Download best audio stream (will be converted to proper WAV by service).
+	// Fall back to the best muxed format: some clients (e.g. android_vr) expose no audio-only stream.
 	outputTemplate := filepath.Join(outputDir, fmt.Sprintf("%s.%%(ext)s", ytMeta.ID))
 
-	downloadArgs := append([]string{"-f", "ba"}, ytdlpCommonArgs()...)
+	downloadArgs := append([]string{"-f", "ba/b"}, ytdlpCommonArgs()...)
 	downloadArgs = append(downloadArgs, "-o", outputTemplate, youtubeURL)
-	downloadCmd := exec.CommandContext(ctx, "yt-dlp", downloadArgs...)
 
+	// YouTube intermittently 403s stream URLs; each run re-extracts fresh URLs.
+	const downloadAttempts = 3
 	var dlStderr bytes.Buffer
-	downloadCmd.Stderr = &dlStderr
-
-	if err := downloadCmd.Run(); err != nil {
+	for attempt := 1; ; attempt++ {
+		dlStderr.Reset()
+		downloadCmd := exec.CommandContext(ctx, "yt-dlp", downloadArgs...)
+		downloadCmd.Stderr = &dlStderr
+		err := downloadCmd.Run()
+		if err == nil {
+			break
+		}
 		if ctx.Err() != nil {
 			return "", nil, ctx.Err()
 		}
-		return "", nil, fmt.Errorf("yt-dlp download failed: %v\nstderr: %s", err, dlStderr.String())
+		if attempt == downloadAttempts || !strings.Contains(dlStderr.String(), "HTTP Error 403") {
+			return "", nil, fmt.Errorf("yt-dlp download failed: %v\nstderr: %s", err, dlStderr.String())
+		}
+		select {
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		case <-time.After(time.Duration(attempt) * 2 * time.Second):
+		}
 	}
 
 	// Step 3: Find the downloaded audio file by checking common audio extensions
-	audioExtensions := []string{".m4a", ".webm", ".opus", ".mp3", ".aac", ".ogg"}
+	audioExtensions := []string{".m4a", ".webm", ".opus", ".mp3", ".aac", ".ogg", ".mp4", ".mkv"}
 	var downloadedPath string
 
 	for _, ext := range audioExtensions {
